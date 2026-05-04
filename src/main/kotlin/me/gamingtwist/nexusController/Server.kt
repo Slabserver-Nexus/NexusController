@@ -27,7 +27,10 @@ sealed class ServerOperationResult {
  */
 data class Server(
     val id: String,
+    /** BungeeCord server name — must match the BungeeCord config exactly. Used for internal lookups. */
     val name: String,
+    /** Human-readable name shown to players. Supports colour codes. Defaults to [name] if unset. */
+    val displayName: String = name,
     val maxMemory: Int,
     val isWatched: Boolean = true,
 ) {

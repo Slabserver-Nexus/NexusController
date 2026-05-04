@@ -91,10 +91,11 @@ class ConfigManager(private val loader: ConfigLoader) {
         val raw = loader.get<Map<String, Map<String, Any>>>("servers")
         return raw.map { (name, props) ->
             Server(
-                id        = props["server_id"] as String,
-                name      = name,
-                maxMemory = (props["ram_allocation"] as Number).toInt(),
-                isWatched = props["watched"] as? Boolean ?: true,
+                id          = props["server_id"] as String,
+                name        = name,
+                displayName = props.getOrDefault("display_name", name) as String,
+                maxMemory   = (props["ram_allocation"] as Number).toInt(),
+                isWatched   = props["watched"] as? Boolean ?: true,
             )
         }
     }

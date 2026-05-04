@@ -1,0 +1,30 @@
+pterodactyl:
+  panel_url: "https://your-panel.example.com"
+  client_api_key: "ptlc_your_key_here"
+
+server_management:
+  memory:
+    total_available_ram: 16384
+
+websocket:
+  max_reconnects: 5
+  reconnect_delay_seconds: 5
+  poll_interval_seconds: 20
+  stale_threshold_seconds: 60
+
+auto_shutdown:
+  grace_minutes: 1
+
+# Each key is the BungeeCord server name (must match your BungeeCord config exactly).
+# display_name is optional — supports colour codes (§). Defaults to the key name if omitted.
+servers:
+  lobby:
+    server_id: "pterodactyl-server-uuid-here"
+    display_name: "§bLobby"
+    ram_allocation: 2048
+    watched: true
+  survival:
+    server_id: "pterodactyl-server-uuid-here"
+    display_name: "§aSurvival"
+    ram_allocation: 4096
+    watched: true

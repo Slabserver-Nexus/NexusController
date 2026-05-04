@@ -1,6 +1,8 @@
 package me.gamingtwist.nexusController
 
+import me.gamingtwist.nexusController.ChatPresenter.Companion.PREFIX
 import me.gamingtwist.nexuscontroller.domain.ResourceManager
+import net.md_5.bungee.api.CommandSender
 import net.md_5.bungee.api.ProxyServer
 import net.md_5.bungee.api.chat.TextComponent
 import net.md_5.bungee.api.config.ServerInfo
@@ -8,12 +10,18 @@ import net.md_5.bungee.api.connection.ProxiedPlayer
 import net.md_5.bungee.api.event.ServerConnectEvent
 import net.md_5.bungee.api.event.ServerConnectedEvent
 import net.md_5.bungee.api.event.ServerDisconnectEvent
-import net.md_5.bungee.api.CommandSender
 import net.md_5.bungee.api.plugin.Command
 import net.md_5.bungee.api.plugin.Listener
 import net.md_5.bungee.event.EventHandler
 
-//  ChatPresenter 
+private val ServerStatus.color get() = when (this) {
+    ServerStatus.ONLINE   -> "§a"
+    ServerStatus.STARTING -> "§e"
+    ServerStatus.STOPPING -> "§6"
+    ServerStatus.OFFLINE  -> "§7"
+}
+
+// ─── ChatPresenter ────────────────────────────────────────────────────────────
 
 class ChatPresenter {
     companion object { const val PREFIX = "§a[Nexus]§r " }
@@ -23,7 +31,7 @@ class ChatPresenter {
     fun warning(msg: String) = TextComponent("${PREFIX}§e$msg")
 }
 
-//  PlayerJoinQueue 
+// ─── PlayerJoinQueue ──────────────────────────────────────────────────────────
 
 class PlayerJoinQueue {
     private val waiting = HashMap<Server, MutableList<ProxiedPlayer>>()
@@ -31,29 +39,25 @@ class PlayerJoinQueue {
 
     fun queuePlayer(player: ProxiedPlayer, server: Server) {
         waiting.getOrPut(server) { mutableListOf() } += player
-
-        player.sendMessage(TextComponent("§eServer §b${server.name}§e is starting - please wait…"))
-
-        val title = proxy.createTitle().apply {
+        player.sendMessage(TextComponent("${PREFIX}§eServer §b${server.displayName}§e is starting - please wait…"))
+        proxy.createTitle().apply {
             title(TextComponent("§e§l⏳ Starting Server"))
-            subTitle(TextComponent("§f${server.name}"))
+            subTitle(TextComponent(server.displayName))
             stay(80)
-        }
-        title.send(player)
+        }.send(player)
     }
 
     fun flushQueue(server: Server) {
         val players = waiting.remove(server) ?: return
         val info: ServerInfo = proxy.getServerInfo(server.name) ?: return
-
         for (player in players) {
-            player.sendMessage(TextComponent("§aConnecting you to §b${server.name}§a…"))
+            player.sendMessage(TextComponent("${PREFIX}§aConnecting you to §b${server.displayName}§a…"))
             player.connect(info)
         }
     }
 }
 
-//  ConnectListener 
+// ─── ConnectListener ──────────────────────────────────────────────────────────
 
 class ConnectListener(
     private val serverControl: ServerController,
@@ -88,18 +92,17 @@ class ConnectListener(
 
             ServerStatus.STOPPING -> {
                 event.isCancelled = true
-                event.player.sendMessage(presenter.warning("${server.name} is shutting down. Try again in a moment."))
+                event.player.sendMessage(presenter.warning("${server.displayName} is shutting down. Try again in a moment."))
             }
         }
     }
 }
 
-//  BungeeEventAdapter 
+// ─── BungeeEventAdapter ───────────────────────────────────────────────────────
 
 /**
  * Translates BungeeCord player events into [PlayerActivityEvent]s on the bus.
- * Has no direct dependency on [ServerAutoShutdownManager]
- * - new subscribers (Discord bots, placeholder APIs, etc.) just subscribe to the bus.
+ * New subscribers (Discord bots, placeholder APIs, etc.) just subscribe to the bus.
  */
 class BungeeEventAdapter(
     private val bus: NexusEventBus,
@@ -117,13 +120,12 @@ class BungeeEventAdapter(
     fun onPlayerLeaveServer(event: ServerDisconnectEvent) {
         val target = event.target
         if (target.players.size > 1) return
-
         val server = statusProvider.getServerByName(target.name) ?: return
         bus.publish(PlayerLeftServerEvent(server))
     }
 }
 
-//  ServerEventHandler 
+// ─── ServerEventHandler ───────────────────────────────────────────────────────
 
 class ServerEventHandler(
     private val joinQueue: PlayerJoinQueue,
@@ -132,21 +134,27 @@ class ServerEventHandler(
 
     override fun onServerEvent(event: ServerEvent) {
         when (event) {
-            is ServerOnlineEvent -> {
+            is ServerOnlineEvent  -> {
                 val server = statusProvider.getServerById(event.serverId) ?: return
                 joinQueue.flushQueue(server)
-
-                val msg = "§a${server.name} is now online!"
-                ProxyServer.getInstance().players.forEach { it.sendMessage(TextComponent(msg)) }
+                broadcast("§a${server.displayName}§a is now online!")
             }
-            is ServerStoppedEvent  -> {}
-            is ServerStartingEvent -> {}
-            is ServerStoppingEvent -> {}
+            is ServerStartingEvent -> Unit
+            is ServerStoppingEvent -> Unit
+            is ServerStoppedEvent  -> {
+                val server = statusProvider.getServerById(event.serverId) ?: return
+                broadcast("§c${server.displayName}§c is offline.")
+            }
         }
+    }
+
+    private fun broadcast(message: String) {
+        val component = TextComponent(PREFIX + message)
+        ProxyServer.getInstance().players.forEach { it.sendMessage(component) }
     }
 }
 
-//  NexusCommand 
+// ─── NexusCommand ─────────────────────────────────────────────────────────────
 
 class NexusCommand(
     private val serverControl: ServerController,
@@ -156,55 +164,110 @@ class NexusCommand(
     private val onReload: (CommandSender) -> Unit,
 ) : Command("nexus", "", "nc") {
 
+    private interface SubCommand {
+        /** Argument hint shown in /nexus help, e.g. "<server>" */
+        val usage: String
+        fun execute(sender: CommandSender, args: Array<String>)
+    }
+
+    // LinkedHashMap preserves insertion order for the help listing.
+    private val subCommands: Map<String, SubCommand> = linkedMapOf(
+        "list"   to ListCommand(),
+        "status" to StatusCommand(),
+        "start"  to StartCommand(),
+        "stop"   to StopCommand(),
+        "free"   to FreeCommand(),
+        "reload" to ReloadCommand(),
+    )
+
     override fun execute(sender: CommandSender, args: Array<String>) {
         if (args.isEmpty()) {
-            sender.sendMessage(TextComponent("Usage: /nexus <status|start|stop|free|reload> [server]"))
+            sendHelp(sender)
             return
         }
-
-        val action = args[0].lowercase()
-
-        if (action == "reload") {
-            onReload(sender)
+        val sub = subCommands[args[0].lowercase()]
+        if (sub == null) {
+            sender.sendMessage(presenter.error("Unknown subcommand '${args[0]}'. Use /nexus for help."))
             return
         }
+        sub.execute(sender, args.drop(1).toTypedArray())
+    }
 
-        if (action == "free") {
+    private fun sendHelp(sender: CommandSender) {
+        sender.sendMessage(TextComponent("${PREFIX}§fSubcommands:"))
+        for ((name, sub) in subCommands) {
+            val hint = if (sub.usage.isNotEmpty()) " §7${sub.usage}" else ""
+            sender.sendMessage(TextComponent("  §b/nexus $name$hint"))
+        }
+    }
+
+    /** Resolves a server by name from args[0], sending an error message on failure. */
+    private fun resolveServer(sender: CommandSender, args: Array<String>): Server? {
+        if (args.isEmpty()) {
+            sender.sendMessage(presenter.error("Please provide a server name."))
+            return null
+        }
+        return statusProvider.getServerByName(args[0])
+            ?: run { sender.sendMessage(presenter.error("Unknown server: '${args[0]}'")); null }
+    }
+
+    private inner class ListCommand : SubCommand {
+        override val usage = ""
+        override fun execute(sender: CommandSender, args: Array<String>) {
+            val servers = statusProvider.getAllServers()
+            sender.sendMessage(presenter.info("Managed servers (${servers.size}):"))
+            for (server in servers) {
+                val c = server.status.color
+                sender.sendMessage(TextComponent("  ${c}● ${server.displayName}  ${c}${server.status}"))
+            }
+        }
+    }
+
+    private inner class StatusCommand : SubCommand {
+        override val usage = "<server>"
+        override fun execute(sender: CommandSender, args: Array<String>) {
+            val server = resolveServer(sender, args) ?: return
+            val c = server.status.color
+            sender.sendMessage(presenter.info("${server.displayName}§f → ${c}${server.status}"))
+        }
+    }
+
+    private inner class StartCommand : SubCommand {
+        override val usage = "<server>"
+        override fun execute(sender: CommandSender, args: Array<String>) {
+            val server = resolveServer(sender, args) ?: return
+            val result = serverControl.requestStart(server)
+            if (result.isSuccess)
+                sender.sendMessage(presenter.info("Starting ${server.displayName}§f…"))
+            else
+                sender.sendMessage(presenter.error(result.message))
+        }
+    }
+
+    private inner class StopCommand : SubCommand {
+        override val usage = "<server>"
+        override fun execute(sender: CommandSender, args: Array<String>) {
+            val server = resolveServer(sender, args) ?: return
+            val result = serverControl.requestStop(server)
+            if (result.isSuccess)
+                sender.sendMessage(presenter.info("Stopping ${server.displayName}§f…"))
+            else
+                sender.sendMessage(presenter.error(result.message))
+        }
+    }
+
+    private inner class FreeCommand : SubCommand {
+        override val usage = ""
+        override fun execute(sender: CommandSender, args: Array<String>) {
             val used = resourceManager.getUsedMemory()
             val max  = resourceManager.maxMemory
             val free = resourceManager.getFreeMemory()
-            sender.sendMessage(presenter.info("RAM: ${used}/${max} MB used, ${free} MB free."))
-            return
+            sender.sendMessage(presenter.info("RAM: §b${used}§f/§b${max}§f MB used, §b${free}§f MB free."))
         }
+    }
 
-        if (args.size < 2) {
-            sender.sendMessage(presenter.error("Usage: /nexus $action <server>"))
-            return
-        }
-
-        val server = statusProvider.getServerByName(args[1])
-        if (server == null) {
-            sender.sendMessage(presenter.error("Unknown server: '${args[1]}'"))
-            return
-        }
-
-        when (action) {
-            "status" -> sender.sendMessage(presenter.info("${server.name} → ${server.status}"))
-            "start"  -> {
-                val result = serverControl.requestStart(server)
-                if (result.isSuccess)
-                    sender.sendMessage(presenter.info("Starting ${server.name}…"))
-                else
-                    sender.sendMessage(presenter.error(result.message))
-            }
-            "stop"   -> {
-                val result = serverControl.requestStop(server)
-                if (result.isSuccess)
-                    sender.sendMessage(presenter.info("Stopping ${server.name}…"))
-                else
-                    sender.sendMessage(presenter.error(result.message))
-            }
-            else -> sender.sendMessage(presenter.error("Unknown action: '$action'"))
-        }
+    private inner class ReloadCommand : SubCommand {
+        override val usage = ""
+        override fun execute(sender: CommandSender, args: Array<String>) = onReload(sender)
     }
 }

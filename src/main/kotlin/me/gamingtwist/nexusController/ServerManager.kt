@@ -25,14 +25,14 @@ class ServerManager(
 
     override fun requestStart(server: Server): ServerOperationResult {
         if (!resourceManager.canStart(server)) {
-            val msg = "Not enough RAM to start ${server.name} " +
+            val msg = "Not enough RAM to start ${server.displayName} " +
                     "(needs ${server.maxMemory} MB, ${resourceManager.getFreeMemory()} MB free)."
-            logger.warn(msg)
+            logger.warn("Not enough RAM to start ${server.name} (needs ${server.maxMemory} MB, ${resourceManager.getFreeMemory()} MB free).")
             return ServerOperationResult.failure(msg)
         }
 
         if (!api.startServer(server.id)) {
-            return ServerOperationResult.failure("Panel API rejected start signal for ${server.name}.")
+            return ServerOperationResult.failure("Panel API rejected start signal for ${server.displayName}.")
         }
 
         resourceManager.allocate(server)
@@ -44,7 +44,7 @@ class ServerManager(
     override fun requestStop(server: Server): ServerOperationResult {
         if (!api.stopServer(server.id)) {
             logger.error("Panel API rejected stop signal for ${server.name}.")
-            return ServerOperationResult.failure("Panel API rejected stop signal for ${server.name}.")
+            return ServerOperationResult.failure("Panel API rejected stop signal for ${server.displayName}.")
         }
         server.status = ServerStatus.STOPPING
         logger.info("Stop signal sent for ${server.name}.")
