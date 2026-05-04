@@ -1,0 +1,7 @@
+name: NexusController
+version: '1.0.0'
+main: me.gamingtwist.nexusController.NexusController
+commands:
+  nexusserver:
+    description: 'Nexus server management command'
+    aliases: [nexus]

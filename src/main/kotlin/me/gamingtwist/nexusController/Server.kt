@@ -1,0 +1,44 @@
+package me.gamingtwist.nexusController
+
+import java.util.concurrent.atomic.AtomicReference
+
+enum class ServerStatus { OFFLINE, STARTING, ONLINE, STOPPING }
+
+sealed class ServerOperationResult {
+    object Success : ServerOperationResult()
+    data class Failure(val reason: String) : ServerOperationResult()
+
+    val isSuccess get() = this is Success
+    val message get() = if (this is Failure) reason else "OK"
+
+    companion object {
+        fun success() = Success
+        fun failure(reason: String) = Failure(reason)
+    }
+}
+
+/**
+ * Represents a managed game server.
+ *
+ * [id]        - Pterodactyl server UUID
+ * [name]      - BungeeCord server name (must match bungee config)
+ * [maxMemory] - RAM allocation in MB
+ * [isWatched] - whether WebSocket + auto-shutdown applies
+ */
+data class Server(
+    val id: String,
+    val name: String,
+    val maxMemory: Int,
+    val isWatched: Boolean = true,
+) {
+    private val _status = AtomicReference(ServerStatus.OFFLINE)
+    private val _active = AtomicReference(false)
+
+    var status: ServerStatus
+        get() = _status.get()
+        set(value) { _status.set(value) }
+
+    var isActive: Boolean
+        get() = _active.get()
+        set(value) { _active.set(value) }
+}
