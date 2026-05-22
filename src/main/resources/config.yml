@@ -16,7 +16,7 @@ auto_shutdown:
   grace_minutes: 1
 
 # Each key is the BungeeCord server name (must match your BungeeCord config exactly).
-# display_name is optional — supports colour codes (§). Defaults to the key name if omitted.
+# display_name is optional - supports colour codes (§). Defaults to the key name if omitted.
 servers:
   lobby:
     server_id: "pterodactyl-server-uuid-here"

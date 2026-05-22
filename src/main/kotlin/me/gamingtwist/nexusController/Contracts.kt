@@ -20,7 +20,7 @@ interface ServerWebSocket {
     fun getWebSocketInfo(id: String): WebSocketInfo
 }
 
-data class WebSocketInfo(val socket: String, val token: String)
+data class WebSocketInfo(val socket: String, val token: String, val origin: String)
 
 /** Single method - use a when() expression over the sealed class in implementations. */
 fun interface ServerEventListener {
@@ -53,7 +53,8 @@ interface ServerActivityChecker {
 /** Lifecycle hooks back into WebSocketManager from individual socket connections. */
 interface WebSocketLifecycleListener {
     fun onClosed(serverId: String, code: Int, reason: String)
-    fun onError(serverId: String, ex: Exception)
+    /** [isPermanent] true means retrying will not help (e.g. HTTP 403). */
+    fun onError(serverId: String, ex: Exception, isPermanent: Boolean = false)
 }
 
 /** Start / stop watching a server via WebSocket. */

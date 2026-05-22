@@ -83,7 +83,7 @@ class PterodactylApiClient(
         check(socket.isNotBlank()) { "WebSocket socket URL is blank for $id" }
         check(token.isNotBlank())  { "WebSocket token is blank for $id" }
 
-        return WebSocketInfo(socket, token)
+        return WebSocketInfo(socket, token, panelUrl)
     }
 
     //  DTOs 

@@ -48,7 +48,10 @@ class PterodactylWebSocket(
         }
 
         state.set(State.CONNECTING)
-        val request = Request.Builder().url(info.socket).build()
+        val request = Request.Builder()
+            .url(info.socket)
+            .header("Origin", info.origin)
+            .build()
         ws = okClient.newWebSocket(request, Listener())
     }
 
@@ -157,9 +160,14 @@ class PterodactylWebSocket(
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             state.set(State.CLOSED)
-            logger.error("WebSocket failure for $serverId: ${t.message}")
-            response?.let { logger.error("  → HTTP ${it.code} ${it.message}") }
-            lifecycleListener.onError(serverId, Exception(t))
+            val httpCode = response?.code
+            if (httpCode == 403) {
+                logger.error("WebSocket 403 for $serverId - verify the client API key has permission to access this server and that the Wings daemon is reachable.")
+            } else {
+                logger.error("WebSocket failure for $serverId: ${t.message}")
+                response?.let { logger.error("  → HTTP ${it.code} ${it.message}") }
+            }
+            lifecycleListener.onError(serverId, Exception(t), isPermanent = httpCode == 403)
         }
     }
 }

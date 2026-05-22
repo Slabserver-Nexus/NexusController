@@ -33,6 +33,8 @@ class WebSocketManager(
     private val lastWsEventTime   = ConcurrentHashMap<String, Long>()
     private val lastKnownStatus   = ConcurrentHashMap<String, ServerStatus>()
 
+    @Volatile private var isShuttingDown = false
+
     //  ServerWatcher 
 
     override fun startWatching(serverId: String) {
@@ -55,6 +57,7 @@ class WebSocketManager(
     }
 
     fun shutdown() {
+        isShuttingDown = true
         connections.values.forEach { it.close() }
         connections.clear()
         reconnectCounters.clear()
@@ -110,13 +113,13 @@ class WebSocketManager(
     override fun onClosed(serverId: String, code: Int, reason: String) {
         logger.warn("WebSocket closed for $serverId (code=$code, reason=$reason).")
         connections.remove(serverId)
-        scheduleReconnect(serverId)
+        if (!isShuttingDown) scheduleReconnect(serverId)
     }
 
-    override fun onError(serverId: String, ex: Exception) {
-        logger.warn("WebSocket error for $serverId: ${ex.message}")
+    override fun onError(serverId: String, ex: Exception, isPermanent: Boolean) {
+        if (!isPermanent) logger.warn("WebSocket error for $serverId: ${ex.message}")
         connections.remove(serverId)
-        scheduleReconnect(serverId)
+        if (!isShuttingDown && !isPermanent) scheduleReconnect(serverId)
     }
 
     //  Internals 
@@ -154,6 +157,7 @@ class WebSocketManager(
                 logger            = logger,
             )
             ws.connect()
+            reconnectCounters[serverId]?.set(0)
             logger.info("WebSocket opened for $serverId.")
             ws
         } catch (e: Exception) {
@@ -175,6 +179,10 @@ class WebSocketManager(
             .toLong().coerceAtMost(60L)
 
         logger.info("Scheduling WS reconnect for $serverId in ${delaySec}s (attempt $attempt/$maxReconnectAttempts).")
-        scheduler.schedule({ startWatching(serverId) }, delaySec, TimeUnit.SECONDS)
+        try {
+            scheduler.schedule({ startWatching(serverId) }, delaySec, TimeUnit.SECONDS)
+        } catch (_: RejectedExecutionException) {
+            logger.debug("Skipping WS reconnect for $serverId - scheduler is shut down.")
+        }
     }
 }

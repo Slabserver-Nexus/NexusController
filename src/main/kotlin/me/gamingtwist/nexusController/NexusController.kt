@@ -6,9 +6,14 @@ import okhttp3.OkHttpClient
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 class NexusController : Plugin() {
+
+    private var scheduler: ScheduledExecutorService? = null
+    private var webSocketManager: WebSocketManager? = null
+    private var okClient: OkHttpClient? = null
 
     override fun onEnable() {
         logger.info("Enabling Nexus Controller…")
@@ -30,10 +35,12 @@ class NexusController : Plugin() {
             .pingInterval(30, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .build()
+        this.okClient = okClient
 
         val scheduler = Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "nexus-scheduler").also { it.isDaemon = true }
         }
+        this.scheduler = scheduler
 
         //  Domain 
         val bungeeLogger    = BungeeLoggerAdapter(logger)
@@ -70,6 +77,7 @@ class NexusController : Plugin() {
             pollIntervalSeconds   = config.wsPollIntervalSeconds,
             staleThresholdMs      = config.wsStaleThresholdSeconds * 1_000L,
         )
+        this.webSocketManager = webSocketManager
 
         //  Subscribe to the bus 
         // To add a new integration (PlaceholderAPI, Discord, etc.) just add
@@ -113,6 +121,12 @@ class NexusController : Plugin() {
     }
 
     override fun onDisable() {
+        webSocketManager?.shutdown()
+        scheduler?.shutdownNow()
+        okClient?.run {
+            dispatcher.executorService.shutdown()
+            connectionPool.evictAll()
+        }
         logger.info("Nexus Controller disabled.")
     }
 }

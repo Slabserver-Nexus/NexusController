@@ -21,25 +21,26 @@ private val ServerStatus.color get() = when (this) {
     ServerStatus.OFFLINE  -> "§7"
 }
 
-// ─── ChatPresenter ────────────────────────────────────────────────────────────
+//  ChatPresenter 
 
 class ChatPresenter {
-    companion object { const val PREFIX = "§a[Nexus]§r " }
+    companion object { const val PREFIX = "§6[Nexus]§r " }
 
-    fun info(msg: String)    = TextComponent("${PREFIX}§f$msg")
+    fun info(msg: String)    = TextComponent("${PREFIX}§7$msg")
     fun error(msg: String)   = TextComponent("${PREFIX}§c$msg")
     fun warning(msg: String) = TextComponent("${PREFIX}§e$msg")
 }
 
-// ─── PlayerJoinQueue ──────────────────────────────────────────────────────────
+//  PlayerJoinQueue 
 
 class PlayerJoinQueue {
     private val waiting = HashMap<Server, MutableList<ProxiedPlayer>>()
     private val proxy   = ProxyServer.getInstance()
 
+    @Synchronized
     fun queuePlayer(player: ProxiedPlayer, server: Server) {
         waiting.getOrPut(server) { mutableListOf() } += player
-        player.sendMessage(TextComponent("${PREFIX}§eServer §b${server.displayName}§e is starting - please wait…"))
+        player.sendMessage(TextComponent("${PREFIX}§7Server §e${server.displayName}§7 is starting"))
         proxy.createTitle().apply {
             title(TextComponent("§e§l⏳ Starting Server"))
             subTitle(TextComponent(server.displayName))
@@ -47,17 +48,19 @@ class PlayerJoinQueue {
         }.send(player)
     }
 
+    @Synchronized
     fun flushQueue(server: Server) {
         val players = waiting.remove(server) ?: return
         val info: ServerInfo = proxy.getServerInfo(server.name) ?: return
         for (player in players) {
-            player.sendMessage(TextComponent("${PREFIX}§aConnecting you to §b${server.displayName}§a…"))
+            if (!player.isConnected) continue
+            player.sendMessage(TextComponent("${PREFIX}§7Connecting you to §e${server.displayName}§7…"))
             player.connect(info)
         }
     }
 }
 
-// ─── ConnectListener ──────────────────────────────────────────────────────────
+//  ConnectListener 
 
 class ConnectListener(
     private val serverControl: ServerController,
@@ -98,7 +101,7 @@ class ConnectListener(
     }
 }
 
-// ─── BungeeEventAdapter ───────────────────────────────────────────────────────
+//  BungeeEventAdapter 
 
 /**
  * Translates BungeeCord player events into [PlayerActivityEvent]s on the bus.
@@ -125,7 +128,7 @@ class BungeeEventAdapter(
     }
 }
 
-// ─── ServerEventHandler ───────────────────────────────────────────────────────
+//  ServerEventHandler 
 
 class ServerEventHandler(
     private val joinQueue: PlayerJoinQueue,
@@ -137,13 +140,13 @@ class ServerEventHandler(
             is ServerOnlineEvent  -> {
                 val server = statusProvider.getServerById(event.serverId) ?: return
                 joinQueue.flushQueue(server)
-                broadcast("§a${server.displayName}§a is now online!")
+                broadcast("§e${server.displayName}§7 is now online!")
             }
             is ServerStartingEvent -> Unit
             is ServerStoppingEvent -> Unit
             is ServerStoppedEvent  -> {
                 val server = statusProvider.getServerById(event.serverId) ?: return
-                broadcast("§c${server.displayName}§c is offline.")
+                broadcast("§e${server.displayName}§7 is offline.")
             }
         }
     }
@@ -154,7 +157,7 @@ class ServerEventHandler(
     }
 }
 
-// ─── NexusCommand ─────────────────────────────────────────────────────────────
+//  NexusCommand 
 
 class NexusCommand(
     private val serverControl: ServerController,
@@ -165,6 +168,7 @@ class NexusCommand(
 ) : Command("nexus", "", "nc") {
 
     private interface SubCommand {
+        val permission: String
         /** Argument hint shown in /nexus help, e.g. "<server>" */
         val usage: String
         fun execute(sender: CommandSender, args: Array<String>)
@@ -190,12 +194,17 @@ class NexusCommand(
             sender.sendMessage(presenter.error("Unknown subcommand '${args[0]}'. Use /nexus for help."))
             return
         }
+        if (!sender.hasPermission(sub.permission)) {
+            sender.sendMessage(presenter.error("You don't have permission to do that."))
+            return
+        }
         sub.execute(sender, args.drop(1).toTypedArray())
     }
 
     private fun sendHelp(sender: CommandSender) {
-        sender.sendMessage(TextComponent("${PREFIX}§fSubcommands:"))
+        sender.sendMessage(TextComponent("${PREFIX}§7Subcommands:"))
         for ((name, sub) in subCommands) {
+            if (!sender.hasPermission(sub.permission)) continue
             val hint = if (sub.usage.isNotEmpty()) " §7${sub.usage}" else ""
             sender.sendMessage(TextComponent("  §b/nexus $name$hint"))
         }
@@ -208,14 +217,15 @@ class NexusCommand(
             return null
         }
         return statusProvider.getServerByName(args[0])
-            ?: run { sender.sendMessage(presenter.error("Unknown server: '${args[0]}'")); null }
+            ?: run { sender.sendMessage(presenter.error("Unknown server: §e${args[0]}")); null }
     }
 
     private inner class ListCommand : SubCommand {
+        override val permission = "nexus.list"
         override val usage = ""
         override fun execute(sender: CommandSender, args: Array<String>) {
             val servers = statusProvider.getAllServers()
-            sender.sendMessage(presenter.info("Managed servers (${servers.size}):"))
+            sender.sendMessage(presenter.info("Managed servers (§e${servers.size}§7):"))
             for (server in servers) {
                 val c = server.status.color
                 sender.sendMessage(TextComponent("  ${c}● ${server.displayName}  ${c}${server.status}"))
@@ -224,49 +234,54 @@ class NexusCommand(
     }
 
     private inner class StatusCommand : SubCommand {
+        override val permission = "nexus.status"
         override val usage = "<server>"
         override fun execute(sender: CommandSender, args: Array<String>) {
             val server = resolveServer(sender, args) ?: return
             val c = server.status.color
-            sender.sendMessage(presenter.info("${server.displayName}§f → ${c}${server.status}"))
+            sender.sendMessage(presenter.info("§e${server.displayName}§7 → ${c}${server.status}"))
         }
     }
 
     private inner class StartCommand : SubCommand {
+        override val permission = "nexus.start"
         override val usage = "<server>"
         override fun execute(sender: CommandSender, args: Array<String>) {
             val server = resolveServer(sender, args) ?: return
             val result = serverControl.requestStart(server)
             if (result.isSuccess)
-                sender.sendMessage(presenter.info("Starting ${server.displayName}§f…"))
+                sender.sendMessage(presenter.info("Starting §e${server.displayName}§7…"))
             else
                 sender.sendMessage(presenter.error(result.message))
         }
     }
 
     private inner class StopCommand : SubCommand {
+        override val permission = "nexus.stop"
         override val usage = "<server>"
         override fun execute(sender: CommandSender, args: Array<String>) {
             val server = resolveServer(sender, args) ?: return
             val result = serverControl.requestStop(server)
             if (result.isSuccess)
-                sender.sendMessage(presenter.info("Stopping ${server.displayName}§f…"))
+                sender.sendMessage(presenter.info("Stopping §e${server.displayName}§7…"))
             else
                 sender.sendMessage(presenter.error(result.message))
         }
     }
 
     private inner class FreeCommand : SubCommand {
+        override val permission = "nexus.free"
         override val usage = ""
         override fun execute(sender: CommandSender, args: Array<String>) {
             val used = resourceManager.getUsedMemory()
             val max  = resourceManager.maxMemory
             val free = resourceManager.getFreeMemory()
-            sender.sendMessage(presenter.info("RAM: §b${used}§f/§b${max}§f MB used, §b${free}§f MB free."))
+            sender.sendMessage(presenter.info("RAM: §e${used}§7/§e${max}§7 MB used, §e${free}§7 MB free."))
         }
     }
 
     private inner class ReloadCommand : SubCommand {
+        override val permission = "nexus.reload"
         override val usage = ""
         override fun execute(sender: CommandSender, args: Array<String>) = onReload(sender)
     }

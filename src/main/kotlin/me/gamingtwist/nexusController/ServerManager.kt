@@ -24,7 +24,7 @@ class ServerManager(
     //  ServerController 
 
     override fun requestStart(server: Server): ServerOperationResult {
-        if (!resourceManager.canStart(server)) {
+        if (!resourceManager.tryAllocate(server)) {
             val msg = "Not enough RAM to start ${server.displayName} " +
                     "(needs ${server.maxMemory} MB, ${resourceManager.getFreeMemory()} MB free)."
             logger.warn("Not enough RAM to start ${server.name} (needs ${server.maxMemory} MB, ${resourceManager.getFreeMemory()} MB free).")
@@ -32,10 +32,10 @@ class ServerManager(
         }
 
         if (!api.startServer(server.id)) {
+            resourceManager.release(server)
             return ServerOperationResult.failure("Panel API rejected start signal for ${server.displayName}.")
         }
 
-        resourceManager.allocate(server)
         server.status = ServerStatus.STARTING
         logger.info("Start signal sent for ${server.name}. RAM allocated: ${server.maxMemory} MB.")
         return ServerOperationResult.success()

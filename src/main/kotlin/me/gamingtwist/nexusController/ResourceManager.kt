@@ -14,6 +14,14 @@ class ResourceManager(var maxMemory: Int) {
     fun canStart(server: Server): Boolean =
         usedMemory + server.maxMemory <= maxMemory
 
+    /** Atomically checks capacity and allocates. Returns false without mutating if insufficient RAM. */
+    @Synchronized
+    fun tryAllocate(server: Server): Boolean {
+        if (usedMemory + server.maxMemory > maxMemory) return false
+        usedMemory += server.maxMemory
+        return true
+    }
+
     @Synchronized
     fun allocate(server: Server) {
         usedMemory += server.maxMemory
