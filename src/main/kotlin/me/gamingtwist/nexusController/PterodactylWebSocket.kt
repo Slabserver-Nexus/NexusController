@@ -104,7 +104,7 @@ class PterodactylWebSocket(
                 handleStatus(arg)
             }
             "token expiring" -> {
-                logger.info("Token expiring for $serverId - refreshing.")
+                logger.debug("Token expiring for $serverId - refreshing.")
                 wsInfo = fetchWsInfo()
                 authenticate()
             }
