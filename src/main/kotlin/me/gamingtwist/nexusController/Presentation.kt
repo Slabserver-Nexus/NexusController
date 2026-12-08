@@ -42,7 +42,7 @@ class PlayerJoinQueue {
         waiting.getOrPut(server) { mutableListOf() } += player
         player.sendMessage(TextComponent("${PREFIX}§7Server §e${server.displayName}§7 is starting"))
         proxy.createTitle().apply {
-            title(TextComponent("§e§l⏳ Starting Server"))
+            title(TextComponent("§e§lStarting Server"))
             subTitle(TextComponent(server.displayName))
             stay(80)
         }.send(player)
