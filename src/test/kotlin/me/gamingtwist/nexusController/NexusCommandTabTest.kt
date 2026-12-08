@@ -8,16 +8,23 @@ class NexusCommandTabTest {
     private val lobby = Server(id = "1", name = "lobby", maxMemory = 1024).apply { status = ServerStatus.ONLINE }
     private val survival = Server(id = "2", name = "survival", maxMemory = 2048)
     private val creative = Server(id = "3", name = "creative", maxMemory = 2048).apply { status = ServerStatus.STARTING }
-    private val manager = ServerManager(FakeServerApi(), ResourceManager(8192), listOf(lobby, survival, creative), SilentLogger)
-    private val command = NexusCommand(manager, manager, ResourceManager(8192), ChatPresenter(), { it() }, {})
+    private val resources = ResourceManager(8192)
+    private val api = FakeServerApi()
+    private val manager = ServerManager(api, resources, listOf(lobby, survival, creative), SilentLogger)
+    private val command = NexusCommand(manager, manager, resources, ChatPresenter(), { it() }, {})
 
-    private val admin = FakeSender(setOf("nexus.list", "nexus.status", "nexus.start", "nexus.stop", "nexus.free", "nexus.reload"))
+    private val admin = FakeSender(setOf(
+        "nexus.list", "nexus.status", "nexus.start", "nexus.start.force", "nexus.stop",
+        "nexus.free", "nexus.memory", "nexus.reload",
+    ))
+
+    private fun plain(sender: FakeSender) = sender.messages.map { it.replace(Regex("§."), "") }
 
     private fun complete(sender: FakeSender, vararg args: String) = command.onTabComplete(sender, arrayOf(*args)).toList()
 
     @Test
     fun `first word lists permitted subcommands`() {
-        assertEquals(listOf("list", "status", "start", "stop", "free", "reload"), complete(admin, ""))
+        assertEquals(listOf("list", "status", "start", "stop", "free", "memory", "reload"), complete(admin, ""))
         assertEquals(listOf("list", "status"), complete(FakeSender(setOf("nexus.list", "nexus.status")), ""))
     }
 
@@ -48,6 +55,36 @@ class NexusCommandTabTest {
     @Test
     fun `starting a running server reports it without allocating`() {
         command.execute(admin, arrayOf("start", "lobby"))
-        assertEquals(listOf("[Nexus] lobby is already online."), admin.messages.map { it.replace(Regex("§."), "") })
+        assertEquals(listOf("[Nexus] lobby is already online."), plain(admin))
+    }
+
+    @Test
+    fun `force and reset are offered in the right place`() {
+        assertEquals(listOf("force"), complete(admin, "start", "survival", ""))
+        assertEquals(emptyList(), complete(FakeSender(setOf("nexus.start")), "start", "survival", ""))
+        assertEquals(listOf("reset"), complete(admin, "memory", "r"))
+    }
+
+    @Test
+    fun `memory sets and resets the limit`() {
+        command.execute(admin, arrayOf("memory", "2048"))
+        assertEquals(2048, resources.maxMemory)
+        command.execute(admin, arrayOf("memory", "lots"))
+        assertEquals(2048, resources.maxMemory)
+        command.execute(admin, arrayOf("memory", "reset"))
+        assertEquals(8192, resources.maxMemory)
+    }
+
+    @Test
+    fun `force start goes past the limit only with its permission`() {
+        resources.maxMemory = 1024
+        val starter = FakeSender(setOf("nexus.start"))
+        command.execute(starter, arrayOf("start", "survival", "force"))
+        assertEquals(listOf("[Nexus] You don't have permission to force a start."), plain(starter))
+        assertEquals(emptyList(), api.startedIds)
+
+        command.execute(admin, arrayOf("start", "survival", "force"))
+        assertEquals(listOf("2"), api.startedIds)
+        assertEquals(2048, resources.getUsedMemory())
     }
 }

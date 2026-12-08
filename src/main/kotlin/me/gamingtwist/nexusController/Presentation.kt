@@ -189,9 +189,13 @@ class NexusCommand(
         val permission: String
         /** Argument hint shown in /nexus help, e.g. "<server>" */
         val usage: String
-        /** Servers offered by tab completion; empty when the subcommand takes no server. */
-        fun serverChoices(): List<Server> = emptyList()
+        /** Tab-completion choices for the argument at [position] (1 = first after the subcommand). */
+        fun complete(sender: CommandSender, position: Int): List<String> = emptyList()
         fun execute(sender: CommandSender, args: Array<String>)
+    }
+
+    private companion object {
+        const val FORCE_PERMISSION = "nexus.start.force"
     }
 
     // LinkedHashMap preserves insertion order for the help listing.
@@ -201,6 +205,7 @@ class NexusCommand(
         "start"  to StartCommand(),
         "stop"   to StopCommand(),
         "free"   to FreeCommand(),
+        "memory" to MemoryCommand(),
         "reload" to ReloadCommand(),
     )
 
@@ -223,16 +228,16 @@ class NexusCommand(
 
     override fun onTabComplete(sender: CommandSender, args: Array<String>): Iterable<String> {
         val choices = when (args.size) {
+            0 -> emptyList()
             1 -> subCommands.filterValues { sender.hasPermission(it.permission) }.keys
-            2 -> {
+            else -> {
                 val sub = subCommands[args[0].lowercase()]
                 if (sub == null || !sender.hasPermission(sub.permission)) {
                     emptyList()
                 } else {
-                    sub.serverChoices().map { it.name }
+                    sub.complete(sender, args.size - 1)
                 }
             }
-            else -> emptyList()
         }
         val typed = args.lastOrNull().orEmpty()
         return choices.filter { it.startsWith(typed, ignoreCase = true) }
@@ -289,7 +294,8 @@ class NexusCommand(
     private inner class StatusCommand : SubCommand {
         override val permission = "nexus.status"
         override val usage = "<server>"
-        override fun serverChoices() = statusProvider.getAllServers()
+        override fun complete(sender: CommandSender, position: Int) =
+            if (position == 1) statusProvider.getAllServers().map { it.name } else emptyList()
         override fun execute(sender: CommandSender, args: Array<String>) {
             val server = resolveServer(sender, args) ?: return
             val color = server.status.color
@@ -299,12 +305,25 @@ class NexusCommand(
 
     private inner class StartCommand : SubCommand {
         override val permission = "nexus.start"
-        override val usage = "<server>"
-        override fun serverChoices() = statusProvider.getAllServers().filter { it.status == ServerStatus.OFFLINE }
+        override val usage = "<server> [force]"
+        override fun complete(sender: CommandSender, position: Int) = when {
+            position == 1 -> statusProvider.getAllServers().filter { it.status == ServerStatus.OFFLINE }.map { it.name }
+            position == 2 && sender.hasPermission(FORCE_PERMISSION) -> listOf("force")
+            else -> emptyList()
+        }
         override fun execute(sender: CommandSender, args: Array<String>) {
             val server = resolveServer(sender, args) ?: return
+            val force = args.size > 1
+            if (force && !args[1].equals("force", ignoreCase = true)) {
+                sender.sendMessage(presenter.error("Usage: /nexus start $usage"))
+                return
+            }
+            if (force && !sender.hasPermission(FORCE_PERMISSION)) {
+                sender.sendMessage(presenter.error("You don't have permission to force a start."))
+                return
+            }
             runAsync {
-                val result = serverControl.requestStart(server)
+                val result = serverControl.requestStart(server, ignoreMemory = force)
                 if (result.isSuccess) {
                     sender.sendMessage(presenter.info("Starting §e${server.displayName}§7..."))
                 } else {
@@ -317,8 +336,14 @@ class NexusCommand(
     private inner class StopCommand : SubCommand {
         override val permission = "nexus.stop"
         override val usage = "<server>"
-        override fun serverChoices() = statusProvider.getAllServers()
-            .filter { it.status == ServerStatus.ONLINE || it.status == ServerStatus.STARTING }
+        override fun complete(sender: CommandSender, position: Int) =
+            if (position == 1) {
+                statusProvider.getAllServers()
+                    .filter { it.status == ServerStatus.ONLINE || it.status == ServerStatus.STARTING }
+                    .map { it.name }
+            } else {
+                emptyList()
+            }
         override fun execute(sender: CommandSender, args: Array<String>) {
             val server = resolveServer(sender, args) ?: return
             runAsync {
@@ -336,6 +361,33 @@ class NexusCommand(
         override val permission = "nexus.free"
         override val usage = ""
         override fun execute(sender: CommandSender, args: Array<String>) {
+            sender.sendMessage(presenter.info(ramSummary()))
+        }
+    }
+
+    private inner class MemoryCommand : SubCommand {
+        override val permission = "nexus.memory"
+        override val usage = "[MB|reset]"
+        override fun complete(sender: CommandSender, position: Int) =
+            if (position == 1) listOf("reset") else emptyList()
+        override fun execute(sender: CommandSender, args: Array<String>) {
+            val configured = resourceManager.configuredMaxMemory
+            if (args.isEmpty()) {
+                sender.sendMessage(presenter.info("RAM limit: §e${resourceManager.maxMemory}§7 MB (config: §e${configured}§7 MB)."))
+                return
+            }
+            if (args[0].equals("reset", ignoreCase = true)) {
+                resourceManager.maxMemory = configured
+                sender.sendMessage(presenter.info("RAM limit back to the config value, §e${configured}§7 MB."))
+                return
+            }
+            val limitMb = args[0].toIntOrNull()
+            if (limitMb == null || limitMb <= 0) {
+                sender.sendMessage(presenter.error("Usage: /nexus memory $usage"))
+                return
+            }
+            resourceManager.maxMemory = limitMb
+            sender.sendMessage(presenter.info("RAM limit set to §e${limitMb}§7 MB until the next reload or restart."))
             sender.sendMessage(presenter.info(ramSummary()))
         }
     }

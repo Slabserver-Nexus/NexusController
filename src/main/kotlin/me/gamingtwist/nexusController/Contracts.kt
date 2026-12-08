@@ -41,7 +41,8 @@ interface ServerStatusProvider {
 
 /** Mutating control: start and stop servers. */
 interface ServerController {
-    fun requestStart(server: Server): ServerOperationResult
+    /** [ignoreMemory] starts the server even if it goes over the RAM limit. */
+    fun requestStart(server: Server, ignoreMemory: Boolean = false): ServerOperationResult
     fun requestStop(server: Server): ServerOperationResult
 }
 

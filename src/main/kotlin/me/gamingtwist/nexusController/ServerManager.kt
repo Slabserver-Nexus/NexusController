@@ -25,13 +25,16 @@ class ServerManager(
 
     // Synchronized so two players joining the same offline server can't both start it and allocate its RAM twice.
     @Synchronized
-    override fun requestStart(server: Server): ServerOperationResult {
+    override fun requestStart(server: Server, ignoreMemory: Boolean): ServerOperationResult {
         // A start on a running server would allocate its RAM a second time.
         if (server.status != ServerStatus.OFFLINE) {
             return ServerOperationResult.failure("${server.displayName} is already ${server.status.label}.")
         }
 
-        if (!resourceManager.tryAllocate(server)) {
+        if (ignoreMemory) {
+            resourceManager.allocate(server)
+            logger.warn("Force-starting ${server.name} past the RAM limit (${resourceManager.getFreeMemory()} MB free after).")
+        } else if (!resourceManager.tryAllocate(server)) {
             val msg = "Not enough RAM to start ${server.displayName} " +
                     "(needs ${server.maxMemory} MB, ${resourceManager.getFreeMemory()} MB free)."
             logger.warn("Not enough RAM to start ${server.name} (needs ${server.maxMemory} MB, ${resourceManager.getFreeMemory()} MB free).")

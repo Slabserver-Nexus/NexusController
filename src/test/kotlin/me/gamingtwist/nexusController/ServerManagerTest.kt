@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 class ServerManagerTest {
     private val survival = Server(id = "abc", name = "survival", maxMemory = 4096)
     private val api = FakeServerApi()
-    private val resources = ResourceManager(maxMemory = 6144)
+    private val resources = ResourceManager(configuredMaxMemory = 6144)
     private val manager = ServerManager(api, resources, listOf(survival), SilentLogger)
 
     @Test
@@ -32,6 +32,15 @@ class ServerManagerTest {
         assertFalse(result.isSuccess)
         assertTrue(api.startedIds.isEmpty())
         assertEquals(0, resources.getUsedMemory())
+    }
+
+    @Test
+    fun `forced start goes past the limit`() {
+        val big = Server(id = "big", name = "big", maxMemory = 8192)
+        val result = ServerManager(api, resources, listOf(big), SilentLogger).requestStart(big, ignoreMemory = true)
+        assertTrue(result.isSuccess)
+        assertEquals(listOf("big"), api.startedIds)
+        assertEquals(8192, resources.getUsedMemory())
     }
 
     @Test

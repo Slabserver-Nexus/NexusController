@@ -6,7 +6,10 @@ import me.gamingtwist.nexusController.Server
  * Tracks RAM across all running servers and gate-keeps new starts.
  * All public methods are thread-safe via [synchronized].
  */
-class ResourceManager(var maxMemory: Int) {
+class ResourceManager(val configuredMaxMemory: Int) {
+
+    /** Current limit; /nexus memory changes it until the next reload or restart. */
+    @Volatile var maxMemory: Int = configuredMaxMemory
 
     private var usedMemory: Int = 0
 
@@ -22,6 +25,7 @@ class ResourceManager(var maxMemory: Int) {
         return true
     }
 
+    /** Allocates without checking capacity, for servers already running or force-started. */
     @Synchronized
     fun allocate(server: Server) {
         usedMemory += server.maxMemory
