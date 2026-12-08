@@ -2,6 +2,7 @@ package me.gamingtwist.nexusController
 
 import me.gamingtwist.nexuscontroller.domain.*
 import net.md_5.bungee.api.CommandSender
+import net.md_5.bungee.api.chat.TextComponent
 import net.md_5.bungee.api.plugin.Plugin
 import okhttp3.OkHttpClient
 import java.nio.file.Files
@@ -62,6 +63,9 @@ class NexusController : Plugin() {
         //  Domain
         val bungeeLogger    = BungeeLoggerAdapter(logger)
         val servers         = config.getServers()
+        // A name Bungee doesn't know can never be joined, and queued players would be dropped silently.
+        servers.filter { proxy.getServerInfo(it.name) == null }
+            .forEach { logger.warning("Server '${it.name}' is not in the BungeeCord config; players can't be sent to it.") }
         val resourceManager = ResourceManager(config.totalAvailableRam)
         val bus             = NexusEventBus(bungeeLogger)
 
@@ -100,7 +104,11 @@ class NexusController : Plugin() {
         // To add a new integration (PlaceholderAPI, Discord, etc.) just add
         // bus.subscribeServer(...) or bus.subscribePlayer(...) here.
         bus.subscribeServer(serverManager)
-        bus.subscribeServer(ServerEventHandler(joinQueue, serverManager))
+        val broadcast: (String) -> Unit = { message ->
+            val component = TextComponent(ChatPresenter.PREFIX + message)
+            proxy.players.forEach { it.sendMessage(component) }
+        }
+        bus.subscribeServer(ServerEventHandler(joinQueue, serverManager, presenter, broadcast))
         bus.subscribeServer(autoShutdown)
         bus.subscribePlayer(autoShutdown)
 
@@ -117,7 +125,7 @@ class NexusController : Plugin() {
         proxy.pluginManager.registerListener(this,
             ConnectListener(serverManager, serverManager, presenter, joinQueue, runAsync))
         proxy.pluginManager.registerListener(this,
-            BungeeEventAdapter(bus, serverManager, bungeeLogger))
+            BungeeEventAdapter(bus, serverManager))
         proxy.pluginManager.registerCommand(this,
             NexusCommand(serverManager, serverManager, resourceManager, presenter, runAsync, ::reload))
 

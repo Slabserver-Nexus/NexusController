@@ -68,6 +68,16 @@ class ServerManagerTest {
     }
 
     @Test
+    fun `offline event for a server that was never up frees nothing`() {
+        val lobby = Server(id = "lobby", name = "lobby", maxMemory = 1024)
+        val both = ServerManager(api, resources, listOf(survival, lobby), SilentLogger)
+        both.onServerEvent(ServerOnlineEvent("abc"))
+        both.onServerEvent(ServerStoppedEvent("lobby"))
+        both.onServerEvent(ServerStoppedEvent("lobby"))
+        assertEquals(4096, resources.getUsedMemory())
+    }
+
+    @Test
     fun `server already running at startup is allocated when first seen`() {
         manager.onServerEvent(ServerOnlineEvent("abc"))
         assertEquals(4096, resources.getUsedMemory())

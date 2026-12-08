@@ -94,6 +94,9 @@ class ServerManager(
                 logger.info("${server.name} is STOPPING.")
             }
             is ServerStoppedEvent -> {
+                // The panel sends "offline" for servers that were never up (e.g. on WebSocket connect);
+                // releasing then would free RAM that belongs to other servers.
+                if (server.status == ServerStatus.OFFLINE) return
                 server.status = ServerStatus.OFFLINE
                 resourceManager.release(server)
                 logger.info("${server.name} is OFFLINE. RAM released.")

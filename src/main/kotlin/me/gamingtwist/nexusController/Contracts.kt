@@ -47,7 +47,7 @@ interface ServerController {
 }
 
 /** BungeeCord player-presence check. Kept in a contract so it's testable. */
-interface ServerActivityChecker {
+fun interface ServerActivityChecker {
     fun isActive(server: Server): Boolean
 }
 

@@ -27,10 +27,16 @@ class ServerAutoShutdownManager(
     private val pendingShutdowns = ConcurrentHashMap<String, ScheduledFuture<*>>()
 
     override fun onServerEvent(event: ServerEvent) {
-        if (event !is ServerOnlineEvent) return
-        val server = statusProvider.getServerById(event.serverId) ?: return
-        if (!activityChecker.isActive(server)) {
-            onServerEmpty(server)  // same grace-period countdown as a player leaving
+        when (event) {
+            is ServerOnlineEvent -> {
+                val server = statusProvider.getServerById(event.serverId) ?: return
+                if (!activityChecker.isActive(server)) {
+                    onServerEmpty(server)  // same grace-period countdown as a player leaving
+                }
+            }
+            // A countdown left over from before a stop would otherwise stop the next start mid-boot.
+            is ServerStoppedEvent, is ServerStartingEvent -> cancelShutdown(event.serverId)
+            is ServerStoppingEvent -> Unit
         }
     }
 

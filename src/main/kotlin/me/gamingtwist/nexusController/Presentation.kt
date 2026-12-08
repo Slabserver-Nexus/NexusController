@@ -7,6 +7,7 @@ import net.md_5.bungee.api.ProxyServer
 import net.md_5.bungee.api.chat.TextComponent
 import net.md_5.bungee.api.config.ServerInfo
 import net.md_5.bungee.api.connection.ProxiedPlayer
+import net.md_5.bungee.api.event.PlayerDisconnectEvent
 import net.md_5.bungee.api.event.ServerConnectEvent
 import net.md_5.bungee.api.event.ServerConnectedEvent
 import net.md_5.bungee.api.event.ServerDisconnectEvent
@@ -34,15 +35,16 @@ class ChatPresenter {
 
 //  PlayerJoinQueue 
 
+/** Players waiting for a starting server, keyed by server id so the queue survives a reload. */
 class PlayerJoinQueue {
-    private val waiting = HashMap<Server, MutableList<ProxiedPlayer>>()
+    private val waiting = HashMap<String, MutableList<ProxiedPlayer>>()
     private val proxy   = ProxyServer.getInstance()
 
     @Synchronized
     fun queuePlayer(player: ProxiedPlayer, server: Server) {
         // A player waits for one server only: the last one they tried to join.
         waiting.values.forEach { it.remove(player) }
-        waiting.getOrPut(server) { mutableListOf() } += player
+        waiting.getOrPut(server.id) { mutableListOf() } += player
         player.sendMessage(TextComponent("${PREFIX}§7Server §e${server.displayName}§7 is starting"))
         proxy.createTitle().apply {
             title(TextComponent("§e§lStarting Server"))
@@ -53,7 +55,7 @@ class PlayerJoinQueue {
 
     @Synchronized
     fun flushQueue(server: Server) {
-        val players = waiting.remove(server) ?: return
+        val players = waiting.remove(server.id) ?: return
         val info: ServerInfo = proxy.getServerInfo(server.name) ?: return
         for (player in players) {
             if (!player.isConnected) continue
@@ -65,8 +67,14 @@ class PlayerJoinQueue {
     /** Drops everyone waiting on [server] and tells them why, for when its start failed. */
     @Synchronized
     fun cancel(server: Server, message: TextComponent) {
-        val players = waiting.remove(server) ?: return
+        val players = waiting.remove(server.id) ?: return
         players.filter { it.isConnected }.forEach { it.sendMessage(message) }
+    }
+
+    /** Stops [player] waiting for any server. */
+    @Synchronized
+    fun remove(player: ProxiedPlayer) {
+        waiting.values.forEach { it.remove(player) }
     }
 }
 
@@ -83,13 +91,17 @@ class ConnectListener(
     @EventHandler
     fun onServerConnect(event: ServerConnectEvent) {
         val server = statusProvider.getServerByName(event.target.name) ?: return
+        if (server.status == ServerStatus.ONLINE) return
+
+        val player = event.player
+        // Bungee throws if a connect is cancelled while the player is on no server (joining the proxy),
+        // so there the player is disconnected with a message instead. Disconnect must come before the cancel.
+        val joiningProxy = player.server == null
 
         when (server.status) {
             ServerStatus.ONLINE -> return
 
             ServerStatus.OFFLINE -> {
-                event.isCancelled = true
-                val player = event.player
                 // The panel call is HTTP, so keep it off the network thread.
                 // Queue only after it, so a refused start (e.g. no RAM) doesn't show the starting title.
                 runAsync {
@@ -100,23 +112,36 @@ class ConnectListener(
                         joinQueue.cancel(server, error)
                         return@runAsync
                     }
+                    if (joiningProxy) return@runAsync
                     // Success, or another join started it first: wait with the others.
                     joinQueue.queuePlayer(player, server)
                     if (server.status == ServerStatus.ONLINE) joinQueue.flushQueue(server)
                 }
+                if (joiningProxy) player.disconnect(presenter.warning("${server.displayName} is starting. Rejoin in a minute."))
             }
 
             ServerStatus.STARTING -> {
-                event.isCancelled = true
-                joinQueue.queuePlayer(event.player, server)
+                if (joiningProxy) {
+                    player.disconnect(presenter.warning("${server.displayName} is starting. Rejoin in a minute."))
+                } else {
+                    joinQueue.queuePlayer(player, server)
+                }
             }
 
             ServerStatus.STOPPING -> {
-                event.isCancelled = true
-                event.player.sendMessage(presenter.warning("${server.displayName} is shutting down. Try again in a moment."))
+                val message = presenter.warning("${server.displayName} is shutting down. Try again in a moment.")
+                if (joiningProxy) player.disconnect(message) else player.sendMessage(message)
             }
         }
+        event.isCancelled = true
     }
+
+    /** Joining any server ends a wait, so a player isn't pulled away from where they went. */
+    @EventHandler
+    fun onServerConnected(event: ServerConnectedEvent) = joinQueue.remove(event.player)
+
+    @EventHandler
+    fun onPlayerDisconnect(event: PlayerDisconnectEvent) = joinQueue.remove(event.player)
 }
 
 //  BungeeEventAdapter 
@@ -128,7 +153,6 @@ class ConnectListener(
 class BungeeEventAdapter(
     private val bus: NexusEventBus,
     private val statusProvider: ServerStatusProvider,
-    private val logger: LoggerAdapter,
 ) : Listener {
 
     @EventHandler
@@ -140,7 +164,8 @@ class BungeeEventAdapter(
     @EventHandler
     fun onPlayerLeaveServer(event: ServerDisconnectEvent) {
         val target = event.target
-        if (target.players.size > 1) return
+        // Counts others rather than the list size, which may or may not still include the leaving player.
+        if (target.players.any { it != event.player }) return
         val server = statusProvider.getServerByName(target.name) ?: return
         bus.publish(PlayerLeftServerEvent(server))
     }
@@ -148,30 +173,40 @@ class BungeeEventAdapter(
 
 //  ServerEventHandler 
 
+/** Moves queued players and announces servers coming up or going down. */
 class ServerEventHandler(
     private val joinQueue: PlayerJoinQueue,
     private val statusProvider: ServerStatusProvider,
+    private val presenter: ChatPresenter,
+    private val broadcast: (String) -> Unit,
 ) : ServerEventListener {
 
-    override fun onServerEvent(event: ServerEvent) {
-        when (event) {
-            is ServerOnlineEvent  -> {
-                val server = statusProvider.getServerById(event.serverId) ?: return
-                joinQueue.flushQueue(server)
-                broadcast("§e${server.displayName}§7 is now online!")
-            }
-            is ServerStartingEvent -> Unit
-            is ServerStoppingEvent -> Unit
-            is ServerStoppedEvent  -> {
-                val server = statusProvider.getServerById(event.serverId) ?: return
-                broadcast("§e${server.displayName}§7 is offline.")
-            }
-        }
-    }
+    // The first status seen for a server is just where it already was (startup, reload, WebSocket
+    // reconnect), so it is never announced. Only changes from a known status are.
+    private val lastStatus = java.util.concurrent.ConcurrentHashMap<String, ServerStatus>()
 
-    private fun broadcast(message: String) {
-        val component = TextComponent(PREFIX + message)
-        ProxyServer.getInstance().players.forEach { it.sendMessage(component) }
+    override fun onServerEvent(event: ServerEvent) {
+        val server = statusProvider.getServerById(event.serverId) ?: return
+        val newStatus = when (event) {
+            is ServerOnlineEvent   -> ServerStatus.ONLINE
+            is ServerStartingEvent -> ServerStatus.STARTING
+            is ServerStoppingEvent -> ServerStatus.STOPPING
+            is ServerStoppedEvent  -> ServerStatus.OFFLINE
+        }
+        val previous = lastStatus.put(server.id, newStatus)
+
+        when (event) {
+            is ServerOnlineEvent -> {
+                joinQueue.flushQueue(server)
+                if (previous != null && previous != ServerStatus.ONLINE) broadcast("§e${server.displayName}§7 is now online!")
+            }
+            is ServerStoppedEvent -> {
+                // A server that stops (crash, manual stop) before it comes up would leave its queue waiting forever.
+                joinQueue.cancel(server, presenter.error("${server.displayName} stopped before it finished starting."))
+                if (previous != null && previous != ServerStatus.OFFLINE) broadcast("§e${server.displayName}§7 is offline.")
+            }
+            is ServerStartingEvent, is ServerStoppingEvent -> Unit
+        }
     }
 }
 
