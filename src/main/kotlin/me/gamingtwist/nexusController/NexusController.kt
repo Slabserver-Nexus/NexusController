@@ -16,7 +16,7 @@ class NexusController : Plugin() {
     private var okClient: OkHttpClient? = null
 
     override fun onEnable() {
-        logger.info("Enabling Nexus Controller…")
+        logger.info("Enabling Nexus Controller...")
 
         //  Config 
         dataFolder.mkdirs()

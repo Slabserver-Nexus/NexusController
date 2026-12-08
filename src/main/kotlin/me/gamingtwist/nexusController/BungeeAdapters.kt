@@ -19,7 +19,7 @@ class BungeeServerActivityChecker : ServerActivityChecker {
  * Bridges the domain's [LoggerAdapter] interface to BungeeCord's [Logger].
  *
  * Fix from original: debug() now logs at FINE level so it can be filtered
- * rather than flooding the INFO stream with "FINE: …" prefixes.
+ * rather than flooding the INFO stream with "FINE: ..." prefixes.
  */
 class BungeeLoggerAdapter(private val logger: Logger) : LoggerAdapter {
     override fun debug(msg: String) = logger.log(Level.FINE, msg)

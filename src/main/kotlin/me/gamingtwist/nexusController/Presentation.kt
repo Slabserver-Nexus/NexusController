@@ -54,7 +54,7 @@ class PlayerJoinQueue {
         val info: ServerInfo = proxy.getServerInfo(server.name) ?: return
         for (player in players) {
             if (!player.isConnected) continue
-            player.sendMessage(TextComponent("${PREFIX}§7Connecting you to §e${server.displayName}§7…"))
+            player.sendMessage(TextComponent("${PREFIX}§7Connecting you to §e${server.displayName}§7..."))
             player.connect(info)
         }
     }
@@ -250,7 +250,7 @@ class NexusCommand(
             val server = resolveServer(sender, args) ?: return
             val result = serverControl.requestStart(server)
             if (result.isSuccess)
-                sender.sendMessage(presenter.info("Starting §e${server.displayName}§7…"))
+                sender.sendMessage(presenter.info("Starting §e${server.displayName}§7..."))
             else
                 sender.sendMessage(presenter.error(result.message))
         }
@@ -263,7 +263,7 @@ class NexusCommand(
             val server = resolveServer(sender, args) ?: return
             val result = serverControl.requestStop(server)
             if (result.isSuccess)
-                sender.sendMessage(presenter.info("Stopping §e${server.displayName}§7…"))
+                sender.sendMessage(presenter.info("Stopping §e${server.displayName}§7..."))
             else
                 sender.sendMessage(presenter.error(result.message))
         }
