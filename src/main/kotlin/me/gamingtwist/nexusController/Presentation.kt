@@ -40,6 +40,8 @@ class PlayerJoinQueue {
 
     @Synchronized
     fun queuePlayer(player: ProxiedPlayer, server: Server) {
+        // A player waits for one server only: the last one they tried to join.
+        waiting.values.forEach { it.remove(player) }
         waiting.getOrPut(server) { mutableListOf() } += player
         player.sendMessage(TextComponent("${PREFIX}§7Server §e${server.displayName}§7 is starting"))
         proxy.createTitle().apply {
