@@ -2,7 +2,12 @@ package me.gamingtwist.nexusController
 
 import java.util.concurrent.atomic.AtomicReference
 
-enum class ServerStatus { OFFLINE, STARTING, ONLINE, STOPPING }
+enum class ServerStatus {
+    OFFLINE, STARTING, ONLINE, STOPPING;
+
+    /** Lower-case name for player-facing messages. */
+    val label: String get() = name.lowercase()
+}
 
 sealed class ServerOperationResult {
     object Success : ServerOperationResult()

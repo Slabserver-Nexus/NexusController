@@ -85,6 +85,14 @@ class ConfigManager(private val loader: ConfigLoader) {
     //  Auto-shutdown 
     val autoShutdownGraceMinutes: Long get() = loader.getOrDefault<Int>("auto_shutdown.grace_minutes", 1).toLong()
 
+    /** Reads every required key, so a broken config fails here before a reload tears anything down. */
+    fun validate() {
+        panelUrl
+        clientApiKey
+        totalAvailableRam
+        getServers()
+    }
+
     //  Servers 
     @Suppress("UNCHECKED_CAST")
     fun getServers(): List<Server> {

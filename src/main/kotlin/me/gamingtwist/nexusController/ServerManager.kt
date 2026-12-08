@@ -15,15 +15,22 @@ class ServerManager(
         servers.firstOrNull { it.id.equals(id, ignoreCase = true) }
             .also { if (it == null) logger.warn("Server '$id' not found.") }
 
+    // No warning on a miss: this runs for every connect to an unmanaged server and every tab press.
     override fun getServerByName(name: String): Server? =
         servers.firstOrNull { it.name.equals(name, ignoreCase = true) }
-            .also { if (it == null) logger.warn("Server with name '$name' not found.") }
 
     override fun getAllServers(): List<Server> = servers
 
     //  ServerController 
 
+    // Synchronized so two players joining the same offline server can't both start it and allocate its RAM twice.
+    @Synchronized
     override fun requestStart(server: Server): ServerOperationResult {
+        // A start on a running server would allocate its RAM a second time.
+        if (server.status != ServerStatus.OFFLINE) {
+            return ServerOperationResult.failure("${server.displayName} is already ${server.status.label}.")
+        }
+
         if (!resourceManager.tryAllocate(server)) {
             val msg = "Not enough RAM to start ${server.displayName} " +
                     "(needs ${server.maxMemory} MB, ${resourceManager.getFreeMemory()} MB free)."
@@ -31,17 +38,24 @@ class ServerManager(
             return ServerOperationResult.failure(msg)
         }
 
+        // Set before the panel call so a WebSocket "starting" event in the meantime doesn't allocate RAM again.
+        server.status = ServerStatus.STARTING
         if (!api.startServer(server.id)) {
+            server.status = ServerStatus.OFFLINE
             resourceManager.release(server)
             return ServerOperationResult.failure("Panel API rejected start signal for ${server.displayName}.")
         }
 
-        server.status = ServerStatus.STARTING
         logger.info("Start signal sent for ${server.name}. RAM allocated: ${server.maxMemory} MB.")
         return ServerOperationResult.success()
     }
 
+    @Synchronized
     override fun requestStop(server: Server): ServerOperationResult {
+        if (server.status == ServerStatus.OFFLINE || server.status == ServerStatus.STOPPING) {
+            return ServerOperationResult.failure("${server.displayName} is already ${server.status.label}.")
+        }
+
         if (!api.stopServer(server.id)) {
             logger.error("Panel API rejected stop signal for ${server.name}.")
             return ServerOperationResult.failure("Panel API rejected stop signal for ${server.displayName}.")

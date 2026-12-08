@@ -12,6 +12,7 @@ import net.md_5.bungee.api.event.ServerConnectedEvent
 import net.md_5.bungee.api.event.ServerDisconnectEvent
 import net.md_5.bungee.api.plugin.Command
 import net.md_5.bungee.api.plugin.Listener
+import net.md_5.bungee.api.plugin.TabExecutor
 import net.md_5.bungee.event.EventHandler
 
 private val ServerStatus.color get() = when (this) {
@@ -58,6 +59,13 @@ class PlayerJoinQueue {
             player.connect(info)
         }
     }
+
+    /** Drops everyone waiting on [server] and tells them why, for when its start failed. */
+    @Synchronized
+    fun cancel(server: Server, message: TextComponent) {
+        val players = waiting.remove(server) ?: return
+        players.filter { it.isConnected }.forEach { it.sendMessage(message) }
+    }
 }
 
 //  ConnectListener 
@@ -67,7 +75,7 @@ class ConnectListener(
     private val statusProvider: ServerStatusProvider,
     private val presenter: ChatPresenter,
     private val joinQueue: PlayerJoinQueue,
-    private val logger: LoggerAdapter,
+    private val runAsync: (() -> Unit) -> Unit,
 ) : Listener {
 
     @EventHandler
@@ -78,19 +86,21 @@ class ConnectListener(
             ServerStatus.ONLINE -> return
 
             ServerStatus.OFFLINE -> {
-                val result = serverControl.requestStart(server) // TODO: make async
-                if (!result.isSuccess) {
-                    event.isCancelled = true
-                    event.player.sendMessage(presenter.error(result.message))
-                    return
-                }
-                joinQueue.queuePlayer(event.player, server)
                 event.isCancelled = true
+                joinQueue.queuePlayer(event.player, server)
+                // The panel call is HTTP, so keep it off the network thread.
+                runAsync {
+                    val result = serverControl.requestStart(server)
+                    // "Already starting" means another join got there first; those players stay queued.
+                    if (!result.isSuccess && server.status == ServerStatus.OFFLINE) {
+                        joinQueue.cancel(server, presenter.error(result.message))
+                    }
+                }
             }
 
             ServerStatus.STARTING -> {
-                joinQueue.queuePlayer(event.player, server)
                 event.isCancelled = true
+                joinQueue.queuePlayer(event.player, server)
             }
 
             ServerStatus.STOPPING -> {
@@ -164,13 +174,17 @@ class NexusCommand(
     private val statusProvider: ServerStatusProvider,
     private val resourceManager: ResourceManager,
     private val presenter: ChatPresenter,
+    /** Runs a task off the network thread; a lambda rather than the plugin so tests can build this. */
+    private val runAsync: (() -> Unit) -> Unit,
     private val onReload: (CommandSender) -> Unit,
-) : Command("nexus", "", "nc") {
+) : Command("nexus", "", "nc"), TabExecutor {
 
     private interface SubCommand {
         val permission: String
         /** Argument hint shown in /nexus help, e.g. "<server>" */
         val usage: String
+        /** Servers offered by tab completion; empty when the subcommand takes no server. */
+        fun serverChoices(): List<Server> = emptyList()
         fun execute(sender: CommandSender, args: Array<String>)
     }
 
@@ -201,10 +215,31 @@ class NexusCommand(
         sub.execute(sender, args.drop(1).toTypedArray())
     }
 
+    override fun onTabComplete(sender: CommandSender, args: Array<String>): Iterable<String> {
+        val choices = when (args.size) {
+            1 -> subCommands.filterValues { sender.hasPermission(it.permission) }.keys
+            2 -> {
+                val sub = subCommands[args[0].lowercase()]
+                if (sub == null || !sender.hasPermission(sub.permission)) {
+                    emptyList()
+                } else {
+                    sub.serverChoices().map { it.name }
+                }
+            }
+            else -> emptyList()
+        }
+        val typed = args.lastOrNull().orEmpty()
+        return choices.filter { it.startsWith(typed, ignoreCase = true) }
+    }
+
     private fun sendHelp(sender: CommandSender) {
+        val allowed = subCommands.filterValues { sender.hasPermission(it.permission) }
+        if (allowed.isEmpty()) {
+            sender.sendMessage(presenter.info("No subcommands available."))
+            return
+        }
         sender.sendMessage(TextComponent("${PREFIX}§7Subcommands:"))
-        for ((name, sub) in subCommands) {
-            if (!sender.hasPermission(sub.permission)) continue
+        for ((name, sub) in allowed) {
             val hint = if (sub.usage.isNotEmpty()) " §7${sub.usage}" else ""
             sender.sendMessage(TextComponent("  §b/nexus $name$hint"))
         }
@@ -216,8 +251,19 @@ class NexusCommand(
             sender.sendMessage(presenter.error("Please provide a server name."))
             return null
         }
-        return statusProvider.getServerByName(args[0])
-            ?: run { sender.sendMessage(presenter.error("Unknown server: §e${args[0]}")); null }
+        val server = statusProvider.getServerByName(args[0])
+        if (server == null) {
+            val known = statusProvider.getAllServers().joinToString(", ") { it.name }
+            sender.sendMessage(presenter.error("Unknown server: §e${args[0]}§c. Servers: $known"))
+        }
+        return server
+    }
+
+    private fun ramSummary(): String {
+        val used = resourceManager.getUsedMemory()
+        val max  = resourceManager.maxMemory
+        val free = resourceManager.getFreeMemory()
+        return "RAM: §e${used}§7/§e${max}§7 MB used, §e${free}§7 MB free."
     }
 
     private inner class ListCommand : SubCommand {
@@ -227,45 +273,56 @@ class NexusCommand(
             val servers = statusProvider.getAllServers()
             sender.sendMessage(presenter.info("Managed servers (§e${servers.size}§7):"))
             for (server in servers) {
-                val c = server.status.color
-                sender.sendMessage(TextComponent("  ${c}● ${server.displayName}  ${c}${server.status}"))
+                val color = server.status.color
+                sender.sendMessage(TextComponent("  ${server.displayName}§7  ${color}${server.status.label}§7  ${server.maxMemory} MB"))
             }
+            sender.sendMessage(presenter.info(ramSummary()))
         }
     }
 
     private inner class StatusCommand : SubCommand {
         override val permission = "nexus.status"
         override val usage = "<server>"
+        override fun serverChoices() = statusProvider.getAllServers()
         override fun execute(sender: CommandSender, args: Array<String>) {
             val server = resolveServer(sender, args) ?: return
-            val c = server.status.color
-            sender.sendMessage(presenter.info("§e${server.displayName}§7 → ${c}${server.status}"))
+            val color = server.status.color
+            sender.sendMessage(presenter.info("§e${server.displayName}§7 is ${color}${server.status.label}§7."))
         }
     }
 
     private inner class StartCommand : SubCommand {
         override val permission = "nexus.start"
         override val usage = "<server>"
+        override fun serverChoices() = statusProvider.getAllServers().filter { it.status == ServerStatus.OFFLINE }
         override fun execute(sender: CommandSender, args: Array<String>) {
             val server = resolveServer(sender, args) ?: return
-            val result = serverControl.requestStart(server)
-            if (result.isSuccess)
-                sender.sendMessage(presenter.info("Starting §e${server.displayName}§7..."))
-            else
-                sender.sendMessage(presenter.error(result.message))
+            runAsync {
+                val result = serverControl.requestStart(server)
+                if (result.isSuccess) {
+                    sender.sendMessage(presenter.info("Starting §e${server.displayName}§7..."))
+                } else {
+                    sender.sendMessage(presenter.error(result.message))
+                }
+            }
         }
     }
 
     private inner class StopCommand : SubCommand {
         override val permission = "nexus.stop"
         override val usage = "<server>"
+        override fun serverChoices() = statusProvider.getAllServers()
+            .filter { it.status == ServerStatus.ONLINE || it.status == ServerStatus.STARTING }
         override fun execute(sender: CommandSender, args: Array<String>) {
             val server = resolveServer(sender, args) ?: return
-            val result = serverControl.requestStop(server)
-            if (result.isSuccess)
-                sender.sendMessage(presenter.info("Stopping §e${server.displayName}§7..."))
-            else
-                sender.sendMessage(presenter.error(result.message))
+            runAsync {
+                val result = serverControl.requestStop(server)
+                if (result.isSuccess) {
+                    sender.sendMessage(presenter.info("Stopping §e${server.displayName}§7..."))
+                } else {
+                    sender.sendMessage(presenter.error(result.message))
+                }
+            }
         }
     }
 
@@ -273,10 +330,7 @@ class NexusCommand(
         override val permission = "nexus.free"
         override val usage = ""
         override fun execute(sender: CommandSender, args: Array<String>) {
-            val used = resourceManager.getUsedMemory()
-            val max  = resourceManager.maxMemory
-            val free = resourceManager.getFreeMemory()
-            sender.sendMessage(presenter.info("RAM: §e${used}§7/§e${max}§7 MB used, §e${free}§7 MB free."))
+            sender.sendMessage(presenter.info(ramSummary()))
         }
     }
 

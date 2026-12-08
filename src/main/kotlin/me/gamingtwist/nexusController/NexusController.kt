@@ -1,6 +1,7 @@
 package me.gamingtwist.nexusController
 
 import me.gamingtwist.nexuscontroller.domain.*
+import net.md_5.bungee.api.CommandSender
 import net.md_5.bungee.api.plugin.Plugin
 import okhttp3.OkHttpClient
 import java.nio.file.Files
@@ -15,20 +16,36 @@ class NexusController : Plugin() {
     private var webSocketManager: WebSocketManager? = null
     private var okClient: OkHttpClient? = null
 
+    private val presenter = ChatPresenter()
+    private lateinit var configPath: Path
+
+    /** Made once, not in [start], so players waiting on a starting server survive a reload. */
+    private lateinit var joinQueue: PlayerJoinQueue
+
     override fun onEnable() {
         logger.info("Enabling Nexus Controller...")
 
-        //  Config 
         dataFolder.mkdirs()
-        val configPath = Path.of(dataFolder.path, "config.yml")
+        configPath = Path.of(dataFolder.path, "config.yml")
         if (!configPath.toFile().exists()) {
             javaClass.getResourceAsStream("/config.yml")
                 ?.use { Files.copy(it, configPath) }
                 ?: logger.warning("Could not find default config.yml in JAR.")
         }
-        val config = ConfigManager(ConfigLoader(configPath))
+        joinQueue = PlayerJoinQueue()
 
-        //  Infrastructure 
+        start(ConfigManager(ConfigLoader(configPath)))
+    }
+
+    override fun onDisable() {
+        stop()
+        logger.info("Nexus Controller disabled.")
+    }
+
+    /** Builds every service from [config] and registers the listeners and command. */
+    @Synchronized
+    private fun start(config: ConfigManager) {
+        //  Infrastructure
         val apiClient = PterodactylApiClient(config.panelUrl, config.clientApiKey)
 
         val okClient = OkHttpClient.Builder()
@@ -37,12 +54,12 @@ class NexusController : Plugin() {
             .build()
         this.okClient = okClient
 
-        val scheduler = Executors.newSingleThreadScheduledExecutor { r ->
-            Thread(r, "nexus-scheduler").also { it.isDaemon = true }
+        val scheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "nexus-scheduler").also { it.isDaemon = true }
         }
         this.scheduler = scheduler
 
-        //  Domain 
+        //  Domain
         val bungeeLogger    = BungeeLoggerAdapter(logger)
         val servers         = config.getServers()
         val resourceManager = ResourceManager(config.totalAvailableRam)
@@ -79,54 +96,73 @@ class NexusController : Plugin() {
         )
         this.webSocketManager = webSocketManager
 
-        //  Subscribe to the bus 
+        //  Subscribe to the bus
         // To add a new integration (PlaceholderAPI, Discord, etc.) just add
         // bus.subscribeServer(...) or bus.subscribePlayer(...) here.
-        val joinQueue = PlayerJoinQueue()
-
         bus.subscribeServer(serverManager)
         bus.subscribeServer(ServerEventHandler(joinQueue, serverManager))
         bus.subscribeServer(autoShutdown)
         bus.subscribePlayer(autoShutdown)
 
-        //  Start WebSockets & polling 
+        //  Start WebSockets & polling
         servers
             .filter { it.isWatched }
             .forEach { webSocketManager.startWatching(it.id) }
 
         webSocketManager.startPolling()
 
-        //  BungeeCord listeners & commands 
-        val presenter = ChatPresenter()
+        //  BungeeCord listeners & commands
+        val runAsync: (() -> Unit) -> Unit = { task -> proxy.scheduler.runAsync(this, task) }
 
         proxy.pluginManager.registerListener(this,
-            ConnectListener(serverManager, serverManager, presenter, joinQueue, bungeeLogger))
+            ConnectListener(serverManager, serverManager, presenter, joinQueue, runAsync))
         proxy.pluginManager.registerListener(this,
             BungeeEventAdapter(bus, serverManager, bungeeLogger))
         proxy.pluginManager.registerCommand(this,
-            NexusCommand(serverManager, serverManager, resourceManager, presenter) { sender ->
-                try {
-                    val newConfig = ConfigManager(ConfigLoader(configPath))
-                    resourceManager.maxMemory = newConfig.totalAvailableRam
-                    autoShutdown.graceMinutes  = newConfig.autoShutdownGraceMinutes
-                    sender.sendMessage(presenter.info("Config reloaded. (Server list / API key changes require a restart.)"))
-                    logger.info("Config reloaded.")
-                } catch (e: Exception) {
-                    sender.sendMessage(presenter.error("Reload failed: ${e.message}"))
-                    logger.warning("Config reload failed: ${e.message}")
-                }
-            })
+            NexusCommand(serverManager, serverManager, resourceManager, presenter, runAsync, ::reload))
 
-        logger.info("Nexus Controller enabled - managing ${servers.size} server(s).")
+        logger.info("Nexus Controller started - managing ${servers.size} server(s).")
     }
 
-    override fun onDisable() {
+    /** Unregisters the listeners and command and shuts down every service [start] built. */
+    @Synchronized
+    private fun stop() {
+        proxy.pluginManager.unregisterListeners(this)
+        proxy.pluginManager.unregisterCommands(this)
         webSocketManager?.shutdown()
         scheduler?.shutdownNow()
         okClient?.run {
             dispatcher.executorService.shutdown()
             connectionPool.evictAll()
         }
-        logger.info("Nexus Controller disabled.")
+        webSocketManager = null
+        scheduler = null
+        okClient = null
+    }
+
+    /** Rebuilds everything from config.yml, keeping the running setup if the new config is broken. */
+    private fun reload(sender: CommandSender) {
+        // Off the network thread: opening WebSockets makes HTTP calls.
+        proxy.scheduler.runAsync(this) {
+            val config = try {
+                ConfigManager(ConfigLoader(configPath)).also { it.validate() }
+            } catch (e: Exception) {
+                sender.sendMessage(presenter.error("Reload failed, keeping the old config: ${e.message}"))
+                logger.warning("Config reload failed: ${e.message}")
+                return@runAsync
+            }
+            try {
+                synchronized(this) {
+                    stop()
+                    start(config)
+                }
+            } catch (e: Exception) {
+                sender.sendMessage(presenter.error("Reload failed while starting, Nexus is stopped: ${e.message}"))
+                logger.severe("Restart after reload failed: ${e.message}")
+                return@runAsync
+            }
+            sender.sendMessage(presenter.info("Config reloaded."))
+            logger.info("Config reloaded.")
+        }
     }
 }

@@ -70,7 +70,7 @@ class WebSocketManager(
     fun startPolling() {
         scheduler.scheduleAtFixedRate(
             ::pollAll,
-            pollIntervalSeconds,
+            0L, // poll at once so statuses and RAM are right straight after start or reload
             pollIntervalSeconds,
             TimeUnit.SECONDS,
         )
@@ -101,7 +101,7 @@ class WebSocketManager(
 
             if (polledStatus == current) return
 
-            logger.info("Poll detected status change for $serverId: $current → $polledStatus (WS missed it).")
+            logger.info("Poll detected status change for $serverId: $current to $polledStatus (WS missed it).")
             dispatchEvent(statusToEvent(serverId, polledStatus))
         } catch (e: Exception) {
             logger.warn("Polling failed for $serverId: ${e.message}")

@@ -165,7 +165,7 @@ class PterodactylWebSocket(
                 logger.error("WebSocket 403 for $serverId - verify the client API key has permission to access this server and that the Wings daemon is reachable.")
             } else {
                 logger.error("WebSocket failure for $serverId: ${t.message}")
-                response?.let { logger.error("  → HTTP ${it.code} ${it.message}") }
+                response?.let { logger.error("  HTTP ${it.code} ${it.message}") }
             }
             lifecycleListener.onError(serverId, Exception(t), isPermanent = httpCode == 403)
         }

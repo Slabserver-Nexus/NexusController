@@ -21,10 +21,8 @@ class ServerAutoShutdownManager(
     private val statusProvider: ServerStatusProvider,
     private val activityChecker: ServerActivityChecker,
     private val logger: LoggerAdapter,
-    graceMinutes: Long = 1L,
+    private val graceMinutes: Long = 1L,
 ) : PlayerEventListener, ServerEventListener {
-
-    @Volatile var graceMinutes: Long = graceMinutes
 
     private val pendingShutdowns = ConcurrentHashMap<String, ScheduledFuture<*>>()
 
