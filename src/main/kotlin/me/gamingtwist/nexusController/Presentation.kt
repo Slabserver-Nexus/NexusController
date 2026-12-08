@@ -87,14 +87,20 @@ class ConnectListener(
 
             ServerStatus.OFFLINE -> {
                 event.isCancelled = true
-                joinQueue.queuePlayer(event.player, server)
+                val player = event.player
                 // The panel call is HTTP, so keep it off the network thread.
+                // Queue only after it, so a refused start (e.g. no RAM) doesn't show the starting title.
                 runAsync {
                     val result = serverControl.requestStart(server)
-                    // "Already starting" means another join got there first; those players stay queued.
                     if (!result.isSuccess && server.status == ServerStatus.OFFLINE) {
-                        joinQueue.cancel(server, presenter.error(result.message))
+                        val error = presenter.error(result.message)
+                        player.sendMessage(error)
+                        joinQueue.cancel(server, error)
+                        return@runAsync
                     }
+                    // Success, or another join started it first: wait with the others.
+                    joinQueue.queuePlayer(player, server)
+                    if (server.status == ServerStatus.ONLINE) joinQueue.flushQueue(server)
                 }
             }
 
