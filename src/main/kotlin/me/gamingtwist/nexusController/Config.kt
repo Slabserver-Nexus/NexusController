@@ -104,6 +104,8 @@ class ConfigManager(private val loader: ConfigLoader) {
                 displayName = props.getOrDefault("display_name", name) as String,
                 maxMemory   = (props["ram_allocation"] as Number).toInt(),
                 isWatched   = props["watched"] as? Boolean ?: true,
+                minClientProtocol = (props["min_client_protocol"] as? Number)?.toInt() ?: 0,
+                minClientVersion  = props["min_client_version"]?.toString() ?: "",
             )
         }
     }

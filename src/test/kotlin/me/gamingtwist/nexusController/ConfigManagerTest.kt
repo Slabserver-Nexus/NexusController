@@ -30,6 +30,8 @@ class ConfigManagerTest {
               lobby:
                 server_id: "def"
                 ram_allocation: 1024
+                min_client_protocol: 775
+                min_client_version: "26.1.2"
         """.trimIndent())
 
         config.validate()
@@ -38,6 +40,9 @@ class ConfigManagerTest {
         assertEquals(Server(id = "abc", name = "survival", displayName = "§aSurvival", maxMemory = 4096, isWatched = true), servers[0])
         assertEquals("lobby", servers[1].displayName)
         assertEquals(true, servers[1].isWatched)
+        assertEquals(0, servers[0].minClientProtocol)
+        assertEquals(775, servers[1].minClientProtocol)
+        assertEquals("26.1.2", servers[1].minClientVersion)
         assertEquals(2L, load("auto_shutdown:\n  grace_minutes: 2\n").autoShutdownGraceMinutes)
     }
 

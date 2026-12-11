@@ -91,12 +91,20 @@ class ConnectListener(
     @EventHandler
     fun onServerConnect(event: ServerConnectEvent) {
         val server = statusProvider.getServerByName(event.target.name) ?: return
-        if (server.status == ServerStatus.ONLINE) return
-
         val player = event.player
         // Bungee throws if a connect is cancelled while the player is on no server (joining the proxy),
         // so there the player is disconnected with a message instead. Disconnect must come before the cancel.
         val joiningProxy = player.server == null
+
+        // Checked before the server starts, so an old client doesn't start it for nothing.
+        // ViaBungee leaves the handshake alone, so this is the client's real protocol.
+        if (player.pendingConnection.version < server.minClientProtocol) {
+            val message = presenter.warning("${server.displayName}§e needs Minecraft ${server.minClientVersion} or newer.")
+            if (joiningProxy) player.disconnect(message) else player.sendMessage(message)
+            event.isCancelled = true
+            return
+        }
+        if (server.status == ServerStatus.ONLINE) return
 
         when (server.status) {
             ServerStatus.ONLINE -> return

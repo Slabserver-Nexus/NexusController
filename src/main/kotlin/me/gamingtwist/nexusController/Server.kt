@@ -38,6 +38,10 @@ data class Server(
     val displayName: String = name,
     val maxMemory: Int,
     val isWatched: Boolean = true,
+    /** Lowest client protocol number that may join; 0 lets every client in. */
+    val minClientProtocol: Int = 0,
+    /** The Minecraft version [minClientProtocol] stands for, shown to players who are turned away. */
+    val minClientVersion: String = "",
 ) {
     private val _status = AtomicReference(ServerStatus.OFFLINE)
     private val _active = AtomicReference(false)
