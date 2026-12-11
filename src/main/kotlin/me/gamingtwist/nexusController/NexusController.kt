@@ -130,6 +130,7 @@ class NexusController : Plugin() {
             ConnectListener(serverManager, serverManager, presenter, joinQueue, runAsync))
         proxy.pluginManager.registerListener(this,
             BungeeEventAdapter(bus, serverManager))
+        proxy.pluginManager.registerCommand(this, LobbyCommand(presenter))
         proxy.pluginManager.registerCommand(this,
             NexusCommand(serverManager, serverManager, resourceManager, autoShutdown, presenter, runAsync, ::reload))
 

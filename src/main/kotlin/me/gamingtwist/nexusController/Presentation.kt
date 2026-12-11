@@ -465,3 +465,19 @@ class NexusCommand(
         override fun execute(sender: CommandSender, args: Array<String>) = onReload(sender)
     }
 }
+
+//  LobbyCommand
+
+/** /lobby, /hub and /zoo: send the player to the proxy's default server from any server. */
+class LobbyCommand(private val presenter: ChatPresenter) : Command("lobby", "", "hub", "zoo") {
+    override fun execute(sender: CommandSender, args: Array<String>) {
+        val player = sender as? ProxiedPlayer
+            ?: return sender.sendMessage(presenter.error("Only players can go to the lobby."))
+        // The first priority server, so this follows the proxy config instead of a second copy of the name.
+        val lobbyName = ProxyServer.getInstance().config.listeners.first().serverPriority.first()
+        val lobby = ProxyServer.getInstance().getServerInfo(lobbyName)
+            ?: return player.sendMessage(presenter.error("The lobby server '$lobbyName' isn't set up."))
+        if (player.server?.info == lobby) return player.sendMessage(presenter.info("You're already in the lobby."))
+        player.connect(lobby)
+    }
+}
