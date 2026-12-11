@@ -22,6 +22,8 @@ class ServerAutoShutdownManager(
     private val activityChecker: ServerActivityChecker,
     private val logger: LoggerAdapter,
     private val graceMinutes: Long = 1L,
+    /** Ids of servers kept on while empty; owned by the plugin so holds survive a reload. */
+    private val heldServerIds: MutableSet<String> = ConcurrentHashMap.newKeySet(),
 ) : PlayerEventListener, ServerEventListener {
 
     private val pendingShutdowns = ConcurrentHashMap<String, ScheduledFuture<*>>()
@@ -47,6 +49,20 @@ class ServerAutoShutdownManager(
         }
     }
 
+    fun isHeld(server: Server) = server.id in heldServerIds
+
+    /** Keeps [server] on while empty, for jobs like world passes that run with no players. */
+    fun hold(server: Server) {
+        heldServerIds += server.id
+        cancelShutdown(server.id)
+    }
+
+    /** Ends a hold; an empty, online server then gets the normal countdown. */
+    fun release(server: Server) {
+        if (!heldServerIds.remove(server.id)) return
+        if (server.status == ServerStatus.ONLINE && !activityChecker.isActive(server)) onServerEmpty(server)
+    }
+
     private fun onServerActive(server: Server) {
         logger.info("${server.name} has players - cancelling any pending shutdown.")
         server.isActive = true
@@ -54,8 +70,12 @@ class ServerAutoShutdownManager(
     }
 
     private fun onServerEmpty(server: Server) {
-        logger.info("${server.name} is empty - scheduling shutdown in ${graceMinutes}m.")
         server.isActive = false
+        if (isHeld(server)) {
+            logger.info("${server.name} is empty but held - not scheduling shutdown.")
+            return
+        }
+        logger.info("${server.name} is empty - scheduling shutdown in ${graceMinutes}m.")
         scheduleShutdown(server)
     }
 
@@ -63,7 +83,9 @@ class ServerAutoShutdownManager(
         cancelShutdown(server.id)
 
         val task = scheduler.schedule({
-            if (activityChecker.isActive(server)) {
+            if (isHeld(server)) {
+                logger.info("${server.name} is held - skipping auto-shutdown.")
+            } else if (activityChecker.isActive(server)) {
                 logger.info("${server.name} has players again - skipping auto-shutdown.")
             } else {
                 logger.info("${server.name} still empty - sending stop signal.")

@@ -43,4 +43,18 @@ class ServerAutoShutdownManagerTest {
         shutdown.onPlayerEvent(PlayerJoinedServerEvent(survival))
         assertEquals(0, scheduler.queue.size)
     }
+
+    @Test
+    fun `a held server gets no countdown until released`() {
+        survival.status = ServerStatus.ONLINE
+        shutdown.onPlayerEvent(PlayerLeftServerEvent(survival))
+        shutdown.hold(survival)
+        assertEquals(0, scheduler.queue.size)
+        shutdown.onServerEvent(ServerOnlineEvent("abc"))
+        shutdown.onPlayerEvent(PlayerLeftServerEvent(survival))
+        assertEquals(0, scheduler.queue.size)
+
+        shutdown.release(survival)
+        assertEquals(1, scheduler.queue.size)
+    }
 }

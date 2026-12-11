@@ -11,11 +11,13 @@ class NexusCommandTabTest {
     private val resources = ResourceManager(8192)
     private val api = FakeServerApi()
     private val manager = ServerManager(api, resources, listOf(lobby, survival, creative), SilentLogger)
-    private val command = NexusCommand(manager, manager, resources, ChatPresenter(), { it() }, {})
+    private val scheduler = java.util.concurrent.ScheduledThreadPoolExecutor(1)
+    private val autoShutdown = ServerAutoShutdownManager(scheduler, manager, manager, ServerActivityChecker { false }, SilentLogger)
+    private val command = NexusCommand(manager, manager, resources, autoShutdown, ChatPresenter(), { it() }, {})
 
     private val admin = FakeSender(setOf(
         "nexus.list", "nexus.status", "nexus.start", "nexus.start.force", "nexus.stop",
-        "nexus.free", "nexus.memory", "nexus.reload",
+        "nexus.hold", "nexus.free", "nexus.memory", "nexus.reload",
     ))
 
     private fun plain(sender: FakeSender) = sender.messages.map { it.replace(Regex("§."), "") }
@@ -24,7 +26,7 @@ class NexusCommandTabTest {
 
     @Test
     fun `first word lists permitted subcommands`() {
-        assertEquals(listOf("list", "status", "start", "stop", "free", "memory", "reload"), complete(admin, ""))
+        assertEquals(listOf("list", "status", "start", "stop", "hold", "free", "memory", "reload"), complete(admin, ""))
         assertEquals(listOf("list", "status"), complete(FakeSender(setOf("nexus.list", "nexus.status")), ""))
     }
 

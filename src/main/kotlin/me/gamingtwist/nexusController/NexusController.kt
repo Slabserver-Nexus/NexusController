@@ -23,6 +23,9 @@ class NexusController : Plugin() {
     /** Made once, not in [start], so players waiting on a starting server survive a reload. */
     private lateinit var joinQueue: PlayerJoinQueue
 
+    /** Held server ids, made once for the same reason as [joinQueue]. */
+    private val heldServerIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     override fun onEnable() {
         logger.info("Enabling Nexus Controller...")
 
@@ -83,6 +86,7 @@ class NexusController : Plugin() {
             activityChecker   = BungeeServerActivityChecker(),
             logger            = bungeeLogger,
             graceMinutes      = config.autoShutdownGraceMinutes,
+            heldServerIds     = heldServerIds,
         )
 
         val webSocketManager = WebSocketManager(
@@ -127,7 +131,7 @@ class NexusController : Plugin() {
         proxy.pluginManager.registerListener(this,
             BungeeEventAdapter(bus, serverManager))
         proxy.pluginManager.registerCommand(this,
-            NexusCommand(serverManager, serverManager, resourceManager, presenter, runAsync, ::reload))
+            NexusCommand(serverManager, serverManager, resourceManager, autoShutdown, presenter, runAsync, ::reload))
 
         logger.info("Nexus Controller started - managing ${servers.size} server(s).")
     }

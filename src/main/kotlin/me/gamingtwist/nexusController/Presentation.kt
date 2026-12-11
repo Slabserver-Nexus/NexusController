@@ -216,6 +216,7 @@ class NexusCommand(
     private val serverControl: ServerController,
     private val statusProvider: ServerStatusProvider,
     private val resourceManager: ResourceManager,
+    private val autoShutdown: ServerAutoShutdownManager,
     private val presenter: ChatPresenter,
     /** Runs a task off the network thread; a lambda rather than the plugin so tests can build this. */
     private val runAsync: (() -> Unit) -> Unit,
@@ -241,6 +242,7 @@ class NexusCommand(
         "status" to StatusCommand(),
         "start"  to StartCommand(),
         "stop"   to StopCommand(),
+        "hold"   to HoldCommand(),
         "free"   to FreeCommand(),
         "memory" to MemoryCommand(),
         "reload" to ReloadCommand(),
@@ -322,7 +324,8 @@ class NexusCommand(
             sender.sendMessage(presenter.info("Managed servers (§e${servers.size}§7):"))
             for (server in servers) {
                 val color = server.status.color
-                sender.sendMessage(TextComponent("  ${server.displayName}§7  ${color}${server.status.label}§7  ${server.maxMemory} MB"))
+                val held = if (autoShutdown.isHeld(server)) "  §dheld" else ""
+                sender.sendMessage(TextComponent("  ${server.displayName}§7  ${color}${server.status.label}§7  ${server.maxMemory} MB$held"))
             }
             sender.sendMessage(presenter.info(ramSummary()))
         }
@@ -387,6 +390,33 @@ class NexusCommand(
                 val result = serverControl.requestStop(server)
                 if (result.isSuccess) {
                     sender.sendMessage(presenter.info("Stopping §e${server.displayName}§7..."))
+                } else {
+                    sender.sendMessage(presenter.error(result.message))
+                }
+            }
+        }
+    }
+
+    /** Toggles a hold, which keeps a server on with no players; holding an offline server starts it. */
+    private inner class HoldCommand : SubCommand {
+        override val permission = "nexus.hold"
+        override val usage = "<server>"
+        override fun complete(sender: CommandSender, position: Int) =
+            if (position == 1) statusProvider.getAllServers().map { it.name } else emptyList()
+        override fun execute(sender: CommandSender, args: Array<String>) {
+            val server = resolveServer(sender, args) ?: return
+            if (autoShutdown.isHeld(server)) {
+                autoShutdown.release(server)
+                sender.sendMessage(presenter.info("Released §e${server.displayName}§7; it stops once empty."))
+                return
+            }
+            autoShutdown.hold(server)
+            sender.sendMessage(presenter.info("Holding §e${server.displayName}§7 on until /nexus hold ${server.name} again."))
+            if (server.status != ServerStatus.OFFLINE) return
+            runAsync {
+                val result = serverControl.requestStart(server)
+                if (result.isSuccess) {
+                    sender.sendMessage(presenter.info("Starting §e${server.displayName}§7..."))
                 } else {
                     sender.sendMessage(presenter.error(result.message))
                 }
